@@ -1,6 +1,7 @@
 package com.edgeplus
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -34,6 +35,15 @@ class MainActivity : Activity() {
     private lateinit var overlayBtn: Button
     private lateinit var a11yBtn: Button
     private lateinit var writeBtn: Button
+    private lateinit var startOverlayBtn: Button
+    private lateinit var systemEdgeToggle: CheckBox
+    private lateinit var systemEdgeStatus: TextView
+    private lateinit var systemEdgeError: TextView
+    private lateinit var systemEdgeReset: Button
+    private val systemEdgeActions = mutableMapOf<Triple<Boolean, EdgeDirection, EdgeLevel>, Button>()
+    private val systemEdgeObserver: () -> Unit = { updateSystemEdgeCard() }
+    private var overlayStartRequest = 0
+    private var overlayReloadAllowed = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -181,15 +191,17 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        val startBtn = createButton("Start Floating Button", "#0284C7") {
+        startOverlayBtn = createButton("Start Floating Button", "#0284C7") {
+            if (!canStartOverlay()) return@createButton
+            val request = ++overlayStartRequest
             if (!Settings.canDrawOverlays(this@MainActivity)) {
                 if (Prefs.isRootMode(this@MainActivity)) {
                     Thread {
                         val ok = RootShell.requestRootAndGrantPermissions(packageName)
                         runOnUiThread {
+                            if (request != overlayStartRequest || !canStartOverlay()) return@runOnUiThread
                             if (ok && Settings.canDrawOverlays(this@MainActivity)) {
-                                startService(Intent(this@MainActivity, FloatingService::class.java))
-                                updateStatus()
+                                startOverlay()
                             } else {
                                 Toast.makeText(this@MainActivity, "Overlay permission required", Toast.LENGTH_SHORT).show()
                             }
@@ -200,18 +212,21 @@ class MainActivity : Activity() {
                 }
                 return@createButton
             }
-            startService(Intent(this@MainActivity, FloatingService::class.java))
-            updateStatus()
+            startOverlay()
         }
         val stopBtn = createButton("Stop", "#334155") {
+            cancelOverlayStart()
             stopService(Intent(this@MainActivity, FloatingService::class.java))
             updateStatus()
         }
-        serviceRow.addView(startBtn)
+        serviceRow.addView(startOverlayBtn)
         serviceRow.addView(createSpacer(12))
         serviceRow.addView(stopBtn)
         root.addView(serviceRow)
         root.addView(createVerticalSpacer(28))
+
+        root.addView(createSystemEdgeCard())
+        root.addView(createVerticalSpacer(24))
 
         // Appearance Card
         val appearCard = createCardLayout()
@@ -320,13 +335,146 @@ class MainActivity : Activity() {
 
         root.addView(gestureCard)
         setContentView(scroll)
+        SystemEdgeSettings.observe(systemEdgeObserver)
+    }
+
+    private fun canStartOverlay(): Boolean =
+        !isFinishing && !isDestroyed && !SystemEdgeSettings.isEnabled(this)
+
+    private fun cancelOverlayStart() {
+        overlayStartRequest++
+        overlayReloadAllowed = false
+    }
+
+    private fun startOverlay() {
+        if (!canStartOverlay()) return
+        overlayReloadAllowed = true
+        startService(Intent(this, FloatingService::class.java))
+        updateStatus()
     }
 
     private fun reloadService() {
+        if (!overlayReloadAllowed || !FloatingService.isRunning || !canStartOverlay()) return
         val intent = Intent(this, FloatingService::class.java).apply {
             action = FloatingService.ACTION_RELOAD
         }
         startService(intent)
+    }
+
+    private fun createSystemEdgeCard(): LinearLayout = createCardLayout().apply {
+        addView(createCardHeader("SYSTEM EDGE CONTROLS (OPTIONAL)"))
+        addView(TextView(this@MainActivity).apply {
+            text = "Long swipes start at ${SystemEdgeConfig.LONG_DISTANCE_DP.toInt()} dp inward, with a haptic tick if enabled. " +
+                "Bottom navigation is unchanged.\nNon-navigation actions use the same permissions as the floating button."
+            textSize = 13f
+            setTextColor(Color.parseColor("#CBD5E1"))
+        })
+        systemEdgeToggle = CheckBox(this@MainActivity).apply {
+            text = "Enable system edge controls"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setOnClickListener {
+                SystemEdgeSettings.setEnabled(this@MainActivity, isChecked)
+                updateSystemEdgeCard()
+            }
+        }
+        addView(systemEdgeToggle)
+        systemEdgeStatus = TextView(this@MainActivity).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, 4, 0, 12)
+        }
+        addView(systemEdgeStatus)
+        systemEdgeError = TextView(this@MainActivity).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#FBBF24"))
+            setPadding(0, 0, 0, 12)
+        }
+        addView(systemEdgeError)
+        systemEdgeReset = Button(this@MainActivity).apply {
+            text = "Reset system edge controls to off"
+            isAllCaps = false
+            setOnClickListener { SystemEdgeSettings.reset(this@MainActivity) }
+        }
+        addView(systemEdgeReset)
+        for (left in listOf(true, false)) {
+            addView(createCardHeader(if (left) "LEFT EDGE" else "RIGHT EDGE"))
+            for (direction in EdgeDirection.entries) {
+                addView(TextView(this@MainActivity).apply {
+                    text = direction.title
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    for (level in EdgeLevel.entries) {
+                        val picker = Button(this@MainActivity).apply {
+                            isAllCaps = false
+                            setSingleLine(false)
+                            setOnClickListener { chooseSystemEdgeAction(left, direction, level) }
+                        }
+                        systemEdgeActions[Triple(left, direction, level)] = picker
+                        addView(picker, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+                    }
+                })
+            }
+            if (left) addView(createVerticalSpacer(12))
+        }
+    }
+
+    private fun systemEdgeActionTitle(action: Action?): String = action?.title ?: "Same as short"
+
+    private fun chooseSystemEdgeAction(left: Boolean, direction: EdgeDirection, level: EdgeLevel) {
+        val state = SystemEdgeSettings.state(this)
+        if (!state.canEdit) return
+        val available = SystemEdgeConfig.availableActions
+        val actions: List<Action?> = if (level == EdgeLevel.LONG) listOf(null) + available else available
+        val selected = actions.indexOf(state.saved.config.mapping(left, direction, level))
+        AlertDialog.Builder(this)
+            .setTitle("${if (left) "Left" else "Right"} edge: ${direction.title} (${level.title})")
+            .setSingleChoiceItems(actions.map(::systemEdgeActionTitle).toTypedArray(), selected) { dialog, which ->
+                SystemEdgeSettings.setAction(this, left, direction, level, actions[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun updateSystemEdgeCard() {
+        val state = SystemEdgeSettings.state(this)
+        val config = state.saved.config
+        val overlayAllowed = canStartOverlay()
+        if (!overlayAllowed) cancelOverlayStart()
+        startOverlayBtn.isEnabled = overlayAllowed
+        startOverlayBtn.alpha = if (overlayAllowed) 1f else 0.5f
+        systemEdgeToggle.isChecked = config.enabled
+        systemEdgeToggle.isEnabled = state.canToggle
+        systemEdgeReset.visibility = if (state.saved.needsReset) View.VISIBLE else View.GONE
+        systemEdgeReset.isEnabled = state.canReset
+        systemEdgeError.text = state.error.orEmpty()
+        systemEdgeError.visibility = if (state.error == null) View.GONE else View.VISIBLE
+
+        val mode = when {
+            state.busy -> "Saving settings…"
+            state.saved.needsReset -> "Enable was not confirmed. Reset to off to use the floating button."
+            config.enabled -> "Enabled in settings. The floating button is blocked."
+            else -> "Off. The floating button is available."
+        }
+        val framework = when (state.connection) {
+            SystemEdgeSettings.Connection.DISCONNECTED -> "Xposed disconnected. Enable EdgePlus and select System UI in your Xposed manager, then reopen EdgePlus."
+            SystemEdgeSettings.Connection.CHECKING -> "Xposed connected. Checking System UI scope…"
+            SystemEdgeSettings.Connection.UNSUPPORTED -> "This framework does not support the required Xposed API 102, system hooks, or remote settings."
+            SystemEdgeSettings.Connection.SCOPE_MISSING -> "Xposed connected. Select System UI in your Xposed manager."
+            SystemEdgeSettings.Connection.UNKNOWN -> "Xposed connected. Could not verify System UI scope."
+            SystemEdgeSettings.Connection.READY -> "Xposed connected and System UI is in scope. The gesture hook is not verified."
+        }
+        systemEdgeStatus.text = "$mode\n$framework\nReboot after enabling or updating the module, or changing its scope."
+        for ((key, button) in systemEdgeActions) {
+            val (left, direction, level) = key
+            val actionTitle = systemEdgeActionTitle(config.mapping(left, direction, level))
+            button.text = "${level.title}:\n$actionTitle"
+            button.contentDescription = "${if (left) "Left" else "Right"} edge, ${direction.title}, ${level.title}: $actionTitle"
+            button.isEnabled = state.canEdit
+        }
     }
 
     private fun createCardLayout(): LinearLayout {
@@ -447,6 +595,13 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         updateStatus()
+        updateSystemEdgeCard()
+        SystemEdgeSettings.refresh()
+    }
+
+    override fun onDestroy() {
+        SystemEdgeSettings.removeObserver(systemEdgeObserver)
+        super.onDestroy()
     }
 
     private fun updateStatus() {

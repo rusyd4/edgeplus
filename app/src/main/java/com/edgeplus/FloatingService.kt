@@ -66,16 +66,23 @@ class FloatingService : Service() {
             override fun onTrimMemory(level: Int) {}
         })
 
+        if (SystemEdgeSettings.isEnabled(this)) return
         createFloatingButton()
+        isRunning = buttonView != null
         if (Prefs.isRootMode(this)) {
             RootShell.warmUp()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (SystemEdgeSettings.isEnabled(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_RELOAD) {
             removeFloatingButton()
             createFloatingButton()
+            isRunning = buttonView != null
         }
         return START_STICKY
     }
@@ -392,6 +399,7 @@ class FloatingService : Service() {
     }
 
     private fun dispatchGesture(gesture: Gesture) {
+        if (SystemEdgeSettings.isEnabled(this)) return
         val action = Prefs.getAction(this, gesture)
         if (action == Action.NONE) return
 
@@ -421,6 +429,7 @@ class FloatingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        isRunning = false
         removeFloatingButton()
         mainHandler.removeCallbacksAndMessages(null)
         RootShell.close()
@@ -428,5 +437,7 @@ class FloatingService : Service() {
 
     companion object {
         const val ACTION_RELOAD = "com.edgeplus.ACTION_RELOAD"
+        var isRunning: Boolean = false
+            private set
     }
 }

@@ -1,0 +1,109 @@
+package com.edgeplus
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SystemEdgeConfigTest {
+    @Test
+    fun separateEdgeMappingsRoundTrip() {
+        val config = SystemEdgeConfig(enabled = true)
+            .withAction(true, EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT, Action.QUICK_PANEL)
+            .withAction(true, EdgeDirection.DIAGONAL_UP, EdgeLevel.LONG, Action.SCREENSHOT)
+            .withAction(false, EdgeDirection.DIAGONAL_UP, EdgeLevel.LONG, Action.NONE)
+        val result = SystemEdgeConfig.decode(config.encode())
+        assertEquals(config, result)
+        assertEquals(Action.QUICK_PANEL, result.action(true, EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT))
+        assertEquals(Action.SCREENSHOT, result.action(true, EdgeDirection.DIAGONAL_UP, EdgeLevel.LONG))
+        assertEquals(Action.HOME, result.action(false, EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT))
+        assertEquals(Action.NONE, result.action(false, EdgeDirection.DIAGONAL_UP, EdgeLevel.LONG))
+    }
+
+    @Test
+    fun legacyMappingsCarryOverForBothLengths() {
+        val config = SystemEdgeConfig.decode("1:RECENTS:BACK:HOME:HOME:RECENTS:BACK")
+        assertTrue(config.enabled)
+        assertEquals(Action.RECENTS, config.action(true, EdgeDirection.INWARD, EdgeLevel.SHORT))
+        assertEquals(Action.RECENTS, config.action(true, EdgeDirection.INWARD, EdgeLevel.LONG))
+        assertEquals(Action.HOME, config.action(false, EdgeDirection.INWARD, EdgeLevel.SHORT))
+        assertNull(config.mapping(false, EdgeDirection.INWARD, EdgeLevel.LONG))
+        assertEquals(config, SystemEdgeConfig.decode(config.encode()))
+    }
+
+    @Test
+    fun sameAsShortAndNoneAreDifferent() {
+        val config = SystemEdgeConfig(enabled = true)
+            .withAction(false, EdgeDirection.INWARD, EdgeLevel.SHORT, Action.VOLUME_UP)
+        assertEquals(Action.VOLUME_UP, config.action(false, EdgeDirection.INWARD, EdgeLevel.LONG))
+        val muted = config.withAction(false, EdgeDirection.INWARD, EdgeLevel.LONG, Action.NONE)
+        assertEquals(Action.NONE, muted.action(false, EdgeDirection.INWARD, EdgeLevel.LONG))
+        assertEquals(config, muted.withAction(false, EdgeDirection.INWARD, EdgeLevel.LONG, null))
+    }
+
+    @Test
+    fun missingOrInvalidConfigLeavesStockNavigation() {
+        val valid = SystemEdgeConfig(enabled = true).encode()
+        val overlayOnly = valid.replaceFirst("back", "switch_side")
+        val invalidLong = valid.replaceFirst(":-", ":not_an_action")
+        for (raw in listOf(null, "1", "1:BACK:HOME:RECENTS:BACK:HOME:SWITCH_SIDE", overlayOnly, invalidLong)) {
+            assertFalse(SystemEdgeConfig.decode(raw).enabled)
+        }
+    }
+
+    @Test
+    fun classifiesOnlyInwardAndUsableDiagonals() {
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(95.9f, 12f))
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(96f, 12f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, -36f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(96f, 60f))
+        assertNull(SystemEdgeConfig.classifySwipe(15f, 10f))
+        assertNull(SystemEdgeConfig.classifySwipe(-80f, 10f))
+        assertNull(SystemEdgeConfig.classifySwipe(32f, 90f))
+        assertNull(SystemEdgeConfig.classifySwipe(Float.NaN, 0f))
+    }
+
+    @Test
+    fun acceptsShorterAndSteeperDiagonalsWithoutLoweringStraightThreshold() {
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(22f, -35f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(32f, 8f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(96f, -150f))
+        assertNull(SystemEdgeConfig.classifySwipe(24f, 5f))
+        assertNull(SystemEdgeConfig.classifySwipe(22f, 45f))
+    }
+
+    @Test
+    fun onlyAdjustsEarlyMovesThatStockWouldRejectOrStall() {
+        assertEquals(8.5f, SystemEdgeConfig.adjustedEarlyVertical(10f, 10f, 8f))
+        assertEquals(-8.5f, SystemEdgeConfig.adjustedEarlyVertical(10f, -16f, 8f))
+        assertNull(SystemEdgeConfig.adjustedEarlyVertical(10f, 7f, 8f))
+        assertNull(SystemEdgeConfig.adjustedEarlyVertical(5f, 7f, 8f))
+        assertNull(SystemEdgeConfig.adjustedEarlyVertical(10f, 24f, 8f))
+        assertEquals(7.2f, SystemEdgeConfig.adjustedEarlyVertical(1f, 10f, 8f))
+        assertEquals(-7.2f, SystemEdgeConfig.adjustedEarlyVertical(0f, -11f, 8f))
+        assertNull(SystemEdgeConfig.adjustedEarlyVertical(1f, 14f, 8f))
+        assertNull(SystemEdgeConfig.adjustedEarlyVertical(2f, 6f, 8f))
+        assertNull(SystemEdgeConfig.adjustedEarlyVertical(-10f, 16f, 8f))
+    }
+
+    @Test
+    fun levelTwoFeedbackFiresOnceAndResetsForTheNextSwipe() {
+        val feedback = SystemEdgeFeedback()
+        assertFalse(feedback.enterLong(EdgeLevel.SHORT, Action.HOME))
+        assertFalse(feedback.enterLong(EdgeLevel.LONG, Action.NONE))
+        assertTrue(feedback.enterLong(EdgeLevel.LONG, Action.RECENTS))
+        assertFalse(feedback.enterLong(EdgeLevel.SHORT, Action.HOME))
+        assertFalse(feedback.enterLong(EdgeLevel.LONG, Action.RECENTS))
+        assertTrue(SystemEdgeFeedback().enterLong(EdgeLevel.LONG, Action.BACK))
+    }
+
+    @Test
+    fun diagonalIndicatorFollowsTheFingerWithinTheNativePanel() {
+        assertEquals(-34f, SystemEdgeFeedback.indicatorOffset(-40f, 160f, 40f), 0.01f)
+        assertEquals(34f, SystemEdgeFeedback.indicatorOffset(40f, 160f, 40f), 0.01f)
+        assertEquals(60f, SystemEdgeFeedback.indicatorOffset(200f, 160f, 40f), 0.01f)
+        assertEquals(-60f, SystemEdgeFeedback.indicatorOffset(-200f, 160f, 40f), 0.01f)
+        assertEquals(0f, SystemEdgeFeedback.indicatorOffset(40f, 10f, 40f), 0.01f)
+    }
+}
