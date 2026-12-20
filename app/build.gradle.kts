@@ -10,8 +10,8 @@ android {
         applicationId = "com.edgeplus"
         minSdk = 28
         targetSdk = 35
-        versionCode = 41
-        versionName = "3.8.0"
+        versionCode = 42
+        versionName = "3.8.1"
     }
 
     lint {

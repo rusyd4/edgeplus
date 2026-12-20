@@ -347,12 +347,12 @@ class EdgePlusModule : XposedModule() {
     private class ScreenRecorder(loader: ClassLoader) {
         private val application = loader.loadClass("$SYSTEM_UI.application.impl.SystemUIApplicationImpl")
         private val componentField = application.getDeclaredField("mSysUIComponent").apply { isAccessible = true }
-        private val audioNone = loader.loadClass("$SYSTEM_UI.screenrecord.ScreenRecordingAudioSource")
-            .getField("NONE").get(null)
+        private val audioSource = loader.loadClass("$SYSTEM_UI.screenrecord.ScreenRecordingAudioSource")
+            .getField("INTERNAL").get(null)
         private val paramsCtor = loader.loadClass("$SYSTEM_UI.screenrecord.shared.model.ScreenRecordingParameters")
             .getDeclaredConstructor(
                 loader.loadClass("$SYSTEM_UI.mediaprojection.MediaProjectionCaptureTarget"),
-                audioNone!!.javaClass,
+                audioSource!!.javaClass,
                 Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType
@@ -385,7 +385,7 @@ class EdgePlusModule : XposedModule() {
             val ux = provide(component, "provideScreenRecordUxControllerProvider")
             val repository = provide(component, "provideScreenRecordingStartStopRepositoryProvider")
             if (ux.javaClass.getMethod("isRecording").invoke(ux) as Boolean) return
-            val parameters = paramsCtor.newInstance(null, audioNone, Display.DEFAULT_DISPLAY, false, false, 0, false, false, true)
+            val parameters = paramsCtor.newInstance(null, audioSource, Display.DEFAULT_DISPLAY, false, false, 0, false, false, true)
             val begin = Runnable {
                 try {
                     startRecording.invoke(repository, parameters)
@@ -517,8 +517,8 @@ class EdgePlusModule : XposedModule() {
     private companion object {
         const val TAG = "EdgePlus"
         const val SYSTEM_UI = "com.android.systemui"
-        const val COUNTDOWN_MS = 3000L
-        const val COUNTDOWN_INTERVAL_MS = 1000L
+        const val COUNTDOWN_MS = 100L
+        const val COUNTDOWN_INTERVAL_MS = 100L
         const val PENDING_RESET_MS = 6000L
         const val GESTURAL = "$SYSTEM_UI.navigationbar.gestural"
         const val HANDLER = "$GESTURAL.EdgeBackGestureHandler"
