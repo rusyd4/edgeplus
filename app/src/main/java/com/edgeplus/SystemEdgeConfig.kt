@@ -17,6 +17,27 @@ data class EdgeSwipe(val direction: EdgeDirection, val level: EdgeLevel)
 internal class SystemEdgeFeedback {
     private var longReached = false
 
+    var tilt: EdgeDirection = EdgeDirection.INWARD
+        private set
+
+    fun updateTilt(inwardDp: Float, verticalDp: Float): Boolean {
+        if (!inwardDp.isFinite() || !verticalDp.isFinite()) return false
+        val vertical = abs(verticalDp)
+        val slope = if (inwardDp > 0f) vertical / inwardDp else Float.MAX_VALUE
+        val diagonal = if (verticalDp < 0f) EdgeDirection.DIAGONAL_UP else EdgeDirection.DIAGONAL_DOWN
+        val next = when {
+            tilt == EdgeDirection.INWARD ->
+                if (inwardDp >= TILT_ENTER_INWARD_DP && vertical >= TILT_ENTER_VERTICAL_DP && slope >= TILT_ENTER_SLOPE) diagonal
+                else EdgeDirection.INWARD
+            inwardDp < TILT_EXIT_INWARD_DP || vertical < TILT_EXIT_VERTICAL_DP || slope < TILT_EXIT_SLOPE ->
+                EdgeDirection.INWARD
+            else -> diagonal
+        }
+        if (next == tilt) return false
+        tilt = next
+        return true
+    }
+
     fun enterLong(level: EdgeLevel, action: Action): Boolean {
         if (longReached || level != EdgeLevel.LONG || action == Action.NONE) return false
         longReached = true
@@ -24,10 +45,21 @@ internal class SystemEdgeFeedback {
     }
 
     companion object {
-        fun indicatorOffset(dy: Float, panelHeight: Float, graphicHeight: Float): Float {
-            if (!dy.isFinite() || !panelHeight.isFinite() || !graphicHeight.isFinite()) return 0f
-            val limit = ((panelHeight - graphicHeight.coerceAtLeast(0f)) * 0.5f).coerceAtLeast(0f)
-            return (dy * 0.85f).coerceIn(-limit, limit)
+        const val TILT_DEGREES = 45f
+        private const val TILT_ENTER_INWARD_DP = 22f
+        private const val TILT_ENTER_VERTICAL_DP = 8f
+        private const val TILT_ENTER_SLOPE = 0.25f
+        private const val TILT_EXIT_INWARD_DP = 14f
+        private const val TILT_EXIT_VERTICAL_DP = 5f
+        private const val TILT_EXIT_SLOPE = 0.18f
+
+        fun rotationFor(tilt: EdgeDirection, left: Boolean): Float {
+            val degrees = when (tilt) {
+                EdgeDirection.INWARD -> 0f
+                EdgeDirection.DIAGONAL_DOWN -> TILT_DEGREES
+                EdgeDirection.DIAGONAL_UP -> -TILT_DEGREES
+            }
+            return if (left) degrees else -degrees
         }
     }
 }
@@ -75,7 +107,6 @@ data class SystemEdgeConfig(
         private const val DIAGONAL_MIN_VERTICAL_DP = 8f
         private const val DIAGONAL_MIN_SLOPE = 0.25f
         private const val DIAGONAL_MAX_SLOPE = 1.85f
-        private const val EARLY_MAX_SLOPE = 2f
         val availableActions = Action.entries.filter { it != Action.SWITCH_SIDE }
         private val defaults = List(2) { listOf(Action.BACK, Action.HOME, Action.RECENTS) }
             .flatten().map { Binding(it) }
@@ -115,14 +146,11 @@ data class SystemEdgeConfig(
             return EdgeSwipe(direction, if (inwardDp >= LONG_DISTANCE_DP) EdgeLevel.LONG else EdgeLevel.SHORT)
         }
 
-        fun adjustedEarlyVertical(inwardDp: Float, verticalDp: Float, stockSlopDp: Float): Float? {
+        fun shouldFreezeVertical(inwardDp: Float, verticalDp: Float, stockSlopDp: Float): Boolean {
             if (!inwardDp.isFinite() || !verticalDp.isFinite() || !stockSlopDp.isFinite() ||
-                inwardDp < 0f || stockSlopDp <= 0f
-            ) return null
-            val vertical = abs(verticalDp)
-            val cap = maxOf(inwardDp * 0.85f, stockSlopDp * 0.9f)
-            if (vertical <= cap || vertical > maxOf(inwardDp * EARLY_MAX_SLOPE, stockSlopDp * 1.5f)) return null
-            return if (verticalDp < 0f) -cap else cap
+                inwardDp <= 0f || stockSlopDp <= 0f
+            ) return false
+            return abs(verticalDp) <= maxOf(inwardDp * DIAGONAL_MAX_SLOPE, stockSlopDp * 1.5f)
         }
 
         private val legacyActions = setOf(Action.BACK, Action.HOME, Action.RECENTS)

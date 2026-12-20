@@ -74,17 +74,15 @@ class SystemEdgeConfigTest {
     }
 
     @Test
-    fun onlyAdjustsEarlyMovesThatStockWouldRejectOrStall() {
-        assertEquals(8.5f, SystemEdgeConfig.adjustedEarlyVertical(10f, 10f, 8f))
-        assertEquals(-8.5f, SystemEdgeConfig.adjustedEarlyVertical(10f, -16f, 8f))
-        assertNull(SystemEdgeConfig.adjustedEarlyVertical(10f, 7f, 8f))
-        assertNull(SystemEdgeConfig.adjustedEarlyVertical(5f, 7f, 8f))
-        assertNull(SystemEdgeConfig.adjustedEarlyVertical(10f, 24f, 8f))
-        assertEquals(7.2f, SystemEdgeConfig.adjustedEarlyVertical(1f, 10f, 8f))
-        assertEquals(-7.2f, SystemEdgeConfig.adjustedEarlyVertical(0f, -11f, 8f))
-        assertNull(SystemEdgeConfig.adjustedEarlyVertical(1f, 14f, 8f))
-        assertNull(SystemEdgeConfig.adjustedEarlyVertical(2f, 6f, 8f))
-        assertNull(SystemEdgeConfig.adjustedEarlyVertical(-10f, 16f, 8f))
+    fun freezesVerticalOnlyForSwipesThatCouldBeDiagonal() {
+        assertTrue(SystemEdgeConfig.shouldFreezeVertical(10f, 10f, 8f))
+        assertTrue(SystemEdgeConfig.shouldFreezeVertical(10f, -16f, 8f))
+        assertTrue(SystemEdgeConfig.shouldFreezeVertical(1f, 10f, 8f))
+        assertFalse(SystemEdgeConfig.shouldFreezeVertical(5f, 40f, 8f))
+        assertFalse(SystemEdgeConfig.shouldFreezeVertical(0f, 6f, 8f))
+        assertFalse(SystemEdgeConfig.shouldFreezeVertical(-10f, 16f, 8f))
+        assertFalse(SystemEdgeConfig.shouldFreezeVertical(10f, 10f, 0f))
+        assertFalse(SystemEdgeConfig.shouldFreezeVertical(Float.NaN, 10f, 8f))
     }
 
     @Test
@@ -99,11 +97,27 @@ class SystemEdgeConfigTest {
     }
 
     @Test
-    fun diagonalIndicatorFollowsTheFingerWithinTheNativePanel() {
-        assertEquals(-34f, SystemEdgeFeedback.indicatorOffset(-40f, 160f, 40f), 0.01f)
-        assertEquals(34f, SystemEdgeFeedback.indicatorOffset(40f, 160f, 40f), 0.01f)
-        assertEquals(60f, SystemEdgeFeedback.indicatorOffset(200f, 160f, 40f), 0.01f)
-        assertEquals(-60f, SystemEdgeFeedback.indicatorOffset(-200f, 160f, 40f), 0.01f)
-        assertEquals(0f, SystemEdgeFeedback.indicatorOffset(40f, 10f, 40f), 0.01f)
+    fun arrowUsesOnlyThreeStaticTilts() {
+        assertEquals(0f, SystemEdgeFeedback.rotationFor(EdgeDirection.INWARD, true), 0.01f)
+        assertEquals(45f, SystemEdgeFeedback.rotationFor(EdgeDirection.DIAGONAL_DOWN, true), 0.01f)
+        assertEquals(-45f, SystemEdgeFeedback.rotationFor(EdgeDirection.DIAGONAL_UP, true), 0.01f)
+        assertEquals(-45f, SystemEdgeFeedback.rotationFor(EdgeDirection.DIAGONAL_DOWN, false), 0.01f)
+        assertEquals(45f, SystemEdgeFeedback.rotationFor(EdgeDirection.DIAGONAL_UP, false), 0.01f)
+    }
+
+    @Test
+    fun tiltSwitchesWithHysteresisAndNeverJitters() {
+        val feedback = SystemEdgeFeedback()
+        assertFalse(feedback.updateTilt(10f, 12f))
+        assertEquals(EdgeDirection.INWARD, feedback.tilt)
+        assertTrue(feedback.updateTilt(30f, 20f))
+        assertEquals(EdgeDirection.DIAGONAL_DOWN, feedback.tilt)
+        assertFalse(feedback.updateTilt(28f, 9f))
+        assertFalse(feedback.updateTilt(40f, 12f))
+        assertEquals(EdgeDirection.DIAGONAL_DOWN, feedback.tilt)
+        assertTrue(feedback.updateTilt(60f, 3f))
+        assertEquals(EdgeDirection.INWARD, feedback.tilt)
+        assertTrue(feedback.updateTilt(30f, -20f))
+        assertEquals(EdgeDirection.DIAGONAL_UP, feedback.tilt)
     }
 }

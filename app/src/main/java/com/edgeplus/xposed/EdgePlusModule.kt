@@ -1,9 +1,12 @@
 package com.edgeplus.xposed
 
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -15,6 +18,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import com.edgeplus.Action
+import com.edgeplus.EdgeDirection
 import com.edgeplus.EdgeLevel
 import com.edgeplus.EdgeSwipe
 import com.edgeplus.SystemEdgeFeedback
@@ -60,7 +64,8 @@ class EdgePlusModule : XposedModule() {
             refreshConfig(prefs)
             if (disabled.get()) return
 
-            val remapper = Remapper(target, resolvePanelFeedback(param.classLoader))
+            val recorder = if (target.mode == "optimized") resolveScreenRecorder(param.classLoader) else null
+            val remapper = Remapper(target, resolvePanelFeedback(param.classLoader), recorder)
             hook(target.motion)
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept(remapper::intercept)
@@ -86,6 +91,13 @@ class EdgePlusModule : XposedModule() {
         }
     }
 
+    private fun resolveScreenRecorder(loader: ClassLoader): ScreenRecorder? = try {
+        ScreenRecorder(loader)
+    } catch (error: Exception) {
+        log(Log.WARN, TAG, "Direct screen recording unavailable", error)
+        null
+    }
+
     private fun resolvePanelFeedback(loader: ClassLoader): PanelFeedback? = try {
         PanelFeedback(loader)
     } catch (error: Exception) {
@@ -93,7 +105,11 @@ class EdgePlusModule : XposedModule() {
         null
     }
 
-    private inner class Remapper(private val target: Target, private var panelFeedback: PanelFeedback?) {
+    private inner class Remapper(
+        private val target: Target,
+        private var panelFeedback: PanelFeedback?,
+        private val recorder: ScreenRecorder?
+    ) {
         private val injector by lazy { NavKeys() }
         private var down: Down? = null
 
@@ -123,7 +139,7 @@ class EdgePlusModule : XposedModule() {
                         down = null
                         null
                     } else {
-                        prepareDiagonalMove(chain, event, start)
+                        prepareFrozenEvent(chain, event, start)
                     }
                 } catch (error: Throwable) {
                     down = null
@@ -139,6 +155,7 @@ class EdgePlusModule : XposedModule() {
                 return result
             }
             down = null
+            resetIndicator(start.handler)
             val performAction = try {
                 if (start.settings !== settings || !start.matches(event)) {
                     down = null
@@ -155,7 +172,7 @@ class EdgePlusModule : XposedModule() {
             }
             if (disabled.get() || config !== settings) return chain.proceed()
             if (event.actionMasked == MotionEvent.ACTION_UP) updateFeedback(event, start, moveIndicator = false)
-            if (performAction == null) return chain.proceed()
+            if (performAction == null) return proceedWithFrozenRelease(chain, event, start)
 
             try {
                 target.cancel.invoke(start.handler, event)
@@ -182,6 +199,7 @@ class EdgePlusModule : XposedModule() {
             val context = target.context.get(handler) as Context
             val density = context.resources.displayMetrics.density
             if (!density.isFinite() || density <= 0f) return null
+            resetIndicator(handler)
             return Down(handler, settings, target.left.getBoolean(handler), density,
                 event.x, event.y, event.downTime, event.deviceId, event.getPointerId(0))
         }
@@ -190,23 +208,47 @@ class EdgePlusModule : XposedModule() {
             event.downTime == time && event.deviceId == device && isSingleFinger(event) &&
                 event.getPointerId(0) == pointer && target.displayId(event) == Display.DEFAULT_DISPLAY
 
-        private fun prepareDiagonalMove(chain: XposedInterface.Chain, event: MotionEvent, start: Down): MotionEvent? {
-            if (target.handler(chain) !== start.handler || !target.isAllowed(start.handler) ||
-                target.threshold.getBoolean(start.handler)
-            ) return null
-            val inward = if (start.left) event.x - start.x else start.x - event.x
-            val vertical = SystemEdgeConfig.adjustedEarlyVertical(
-                inward / start.density,
-                (event.y - start.y) / start.density,
-                target.touchSlop.getFloat(start.handler) / start.density
-            ) ?: return null
-            val adjusted = MotionEvent.obtain(event)
+        private fun prepareFrozenEvent(chain: XposedInterface.Chain, event: MotionEvent, start: Down): MotionEvent? {
+            if (target.handler(chain) !== start.handler || !target.isAllowed(start.handler)) return null
+            if (target.threshold.getBoolean(start.handler)) start.frozen = true
+            if (!start.frozen) {
+                val inward = if (start.left) event.x - start.x else start.x - event.x
+                if (!SystemEdgeConfig.shouldFreezeVertical(
+                        inward / start.density,
+                        (event.y - start.y) / start.density,
+                        target.touchSlop.getFloat(start.handler) / start.density
+                    )
+                ) return null
+            }
+            return freezeCopy(event, start)
+        }
+
+        private fun freezeCopy(event: MotionEvent, start: Down): MotionEvent {
+            val frozen = MotionEvent.obtain(event)
             try {
-                adjusted.setLocation(event.x, start.y + vertical * start.density)
-                return adjusted
+                frozen.setLocation(event.x, start.y)
+                return frozen
             } catch (error: Throwable) {
-                adjusted.recycle()
+                frozen.recycle()
                 throw error
+            }
+        }
+
+        private fun proceedWithFrozenRelease(chain: XposedInterface.Chain, event: MotionEvent, start: Down): Any? {
+            val frozen = try {
+                if (start.frozen && event.actionMasked == MotionEvent.ACTION_UP && start.matches(event)) {
+                    freezeCopy(event, start)
+                } else {
+                    null
+                }
+            } catch (error: Throwable) {
+                disable("Stock side-edge tracking incompatible", error)
+                null
+            }
+            return if (frozen == null) chain.proceed() else try {
+                chain.proceed(arrayOf(frozen))
+            } finally {
+                frozen.recycle()
             }
         }
 
@@ -221,13 +263,26 @@ class EdgePlusModule : XposedModule() {
                 val controller = feedback.controller(display) ?: return
                 val panel = feedback.panel(controller) ?: return
                 if (moveIndicator && panel.isShown && feedback.isTracking(controller)) {
-                    feedback.follow(panel, event.y - start.y)
+                    val inward = if (start.left) event.x - start.x else start.x - event.x
+                    if (start.feedback.updateTilt(inward / start.density, (event.y - start.y) / start.density)) {
+                        feedback.applyTilt(panel, start.feedback.tilt, start.left)
+                    }
                 }
                 if (!target.threshold.getBoolean(start.handler)) return
                 val swipe = start.swipe(event)
                 if (swipe != null && feedback.hapticsEnabled(controller) &&
                     start.feedback.enterLong(swipe.level, start.settings.action(start.left, swipe.direction, swipe.level))
                 ) panel.performHapticFeedback(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE)
+            } catch (error: Exception) {
+                panelFeedback = null
+                runCatching { log(Log.WARN, TAG, "Native side-edge feedback unavailable", error) }
+            }
+        }
+
+        private fun resetIndicator(handler: Any) {
+            val feedback = panelFeedback ?: return
+            try {
+                target.defaultDisplayHandler(handler)?.let(feedback::resetFor)
             } catch (error: Exception) {
                 panelFeedback = null
                 runCatching { log(Log.WARN, TAG, "Native side-edge feedback unavailable", error) }
@@ -250,6 +305,12 @@ class EdgePlusModule : XposedModule() {
                 Action.NONE -> ({})
                 Action.HOME -> if (flags and HOME_DISABLED == 0L) prepareNavAction(start, KeyEvent.KEYCODE_HOME) else null
                 Action.RECENTS -> if (flags and RECENTS_DISABLED == 0L) prepareNavAction(start, KeyEvent.KEYCODE_APP_SWITCH) else null
+                Action.SCREEN_RECORD -> {
+                    val context = target.context.get(start.handler) as Context
+                    val direct = recorder
+                    if (direct != null) ({ direct.start(context) })
+                    else ({ SystemEdgeActionReceiver.dispatch(context, action) })
+                }
                 else -> {
                     val context = target.context.get(start.handler) as Context
                     ({ SystemEdgeActionReceiver.dispatch(context, action) })
@@ -279,8 +340,70 @@ class EdgePlusModule : XposedModule() {
         val time: Long,
         val device: Int,
         val pointer: Int,
-        val feedback: SystemEdgeFeedback = SystemEdgeFeedback()
+        val feedback: SystemEdgeFeedback = SystemEdgeFeedback(),
+        var frozen: Boolean = false
     )
+
+    private class ScreenRecorder(loader: ClassLoader) {
+        private val application = loader.loadClass("$SYSTEM_UI.application.impl.SystemUIApplicationImpl")
+        private val componentField = application.getDeclaredField("mSysUIComponent").apply { isAccessible = true }
+        private val audioNone = loader.loadClass("$SYSTEM_UI.screenrecord.ScreenRecordingAudioSource")
+            .getField("NONE").get(null)
+        private val paramsCtor = loader.loadClass("$SYSTEM_UI.screenrecord.shared.model.ScreenRecordingParameters")
+            .getDeclaredConstructor(
+                loader.loadClass("$SYSTEM_UI.mediaprojection.MediaProjectionCaptureTarget"),
+                audioNone!!.javaClass,
+                Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+        private val startRecording = loader.loadClass("$SYSTEM_UI.screenrecord.data.repository.ScreenRecordingStartStopRepository")
+            .getMethod("startRecording", paramsCtor.declaringClass)
+        private val pending = AtomicBoolean()
+
+        fun start(context: Context) {
+            val policy = context.getSystemService(DevicePolicyManager::class.java)
+            if (policy == null || policy.getScreenCaptureDisabled(null)) return
+            if (!pending.compareAndSet(false, true)) return
+            Handler(Looper.getMainLooper()).apply {
+                post {
+                    try {
+                        launch(context)
+                    } catch (error: Throwable) {
+                        pending.set(false)
+                        Log.w(TAG, "Direct screen recording failed", error)
+                    }
+                }
+                postDelayed({ pending.set(false) }, PENDING_RESET_MS)
+            }
+        }
+
+        private fun launch(context: Context) {
+            val app = context.applicationContext
+            check(application.isInstance(app))
+            val component = checkNotNull(componentField.get(app))
+            val ux = provide(component, "provideScreenRecordUxControllerProvider")
+            val repository = provide(component, "provideScreenRecordingStartStopRepositoryProvider")
+            if (ux.javaClass.getMethod("isRecording").invoke(ux) as Boolean) return
+            val parameters = paramsCtor.newInstance(null, audioNone, Display.DEFAULT_DISPLAY, false, false, 0, false, false, true)
+            val begin = Runnable {
+                try {
+                    startRecording.invoke(repository, parameters)
+                } catch (error: Throwable) {
+                    Log.w(TAG, "Direct screen recording could not start", error)
+                }
+            }
+            ux.javaClass.getMethod(
+                "startCountdown", Long::class.javaPrimitiveType, Long::class.javaPrimitiveType,
+                Runnable::class.java, Runnable::class.java
+            ).invoke(ux, COUNTDOWN_MS, COUNTDOWN_INTERVAL_MS, begin, Runnable {})
+        }
+
+        private fun provide(component: Any, name: String): Any {
+            val provider = component.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(component)
+            return checkNotNull(provider?.javaClass?.getMethod("get")?.apply { isAccessible = true }?.invoke(provider))
+        }
+    }
 
     private class PanelFeedback(loader: ClassLoader) {
         private val displayHandler = loader.loadClass("$GESTURAL.DisplayBackGestureHandlerImpl")
@@ -291,18 +414,8 @@ class EdgePlusModule : XposedModule() {
         private val view = loader.loadClass("$SYSTEM_UI.util.ViewController").checkedField("mView", View::class.java)
         private val edgeHaptic = controllerType.checkedField("edgeHapticEnabled", Boolean::class.javaPrimitiveType!!)
         private val state = controllerType.checkedField("currentState", loader.loadClass("$GESTURAL.BackPanelController\$GestureState"))
-        private val directAnimate = runCatching {
-            panelType.checkedMethod("animateVertically", Void.TYPE, Float::class.javaPrimitiveType!!)
-        }.getOrNull()
-        private val vertical = if (directAnimate == null) panelType.checkedField("verticalTranslation", animatedType) else null
-        private val animate = if (directAnimate == null) animatedType.getDeclaredMethod(
-            "stretchTo\$default", animatedType, Float::class.javaPrimitiveType!!, Float::class.javaObjectType,
-            Int::class.javaPrimitiveType!!
-        ).apply {
-            check(returnType == Void.TYPE && Modifier.isStatic(modifiers))
-            isAccessible = true
-        } else null
-        private val backgroundHeight = panelType.checkedField("backgroundHeight", animatedType)
+        private val backgroundWidth = panelType.checkedField("backgroundWidth", animatedType)
+        private val horizontal = panelType.checkedField("horizontalTranslation", animatedType)
         private val position = animatedType.checkedField("pos", Float::class.javaPrimitiveType!!)
 
         fun controller(display: Any): Any? = if (displayHandler.isInstance(display)) plugin.get(display) else null
@@ -316,11 +429,19 @@ class EdgePlusModule : XposedModule() {
             else -> false
         }
 
-        fun follow(panel: View, dy: Float) {
-            val height = position.getFloat(backgroundHeight.get(panel))
-            val offset = SystemEdgeFeedback.indicatorOffset(dy, panel.height.toFloat(), height)
-            if (directAnimate != null) directAnimate.invoke(panel, offset)
-            else animate?.invoke(null, vertical?.get(panel), offset, null, 2)
+        fun applyTilt(panel: View, tilt: EdgeDirection, left: Boolean) {
+            val arrowX = position.getFloat(horizontal.get(panel)) + position.getFloat(backgroundWidth.get(panel)) / 2f
+            panel.pivotX = if (left) arrowX else panel.width - arrowX
+            panel.pivotY = panel.height / 2f
+            panel.rotation = SystemEdgeFeedback.rotationFor(tilt, left)
+        }
+
+        fun reset(panel: View) {
+            panel.rotation = 0f
+        }
+
+        fun resetFor(display: Any) {
+            controller(display)?.let { controller -> panel(controller)?.let(::reset) }
         }
     }
 
@@ -396,6 +517,9 @@ class EdgePlusModule : XposedModule() {
     private companion object {
         const val TAG = "EdgePlus"
         const val SYSTEM_UI = "com.android.systemui"
+        const val COUNTDOWN_MS = 3000L
+        const val COUNTDOWN_INTERVAL_MS = 1000L
+        const val PENDING_RESET_MS = 6000L
         const val GESTURAL = "$SYSTEM_UI.navigationbar.gestural"
         const val HANDLER = "$GESTURAL.EdgeBackGestureHandler"
         const val VERIFIED_INCREMENTAL = "1796630731"
