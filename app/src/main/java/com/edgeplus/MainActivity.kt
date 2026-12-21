@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var detail: SettingRow
     private lateinit var error: TextView
     private lateinit var reset: SettingRow
+    private lateinit var diagonalRow: SettingRow
     private lateinit var previewFrame: LinearLayout
     private var floating = true
     private var left = true
@@ -195,8 +196,56 @@ class MainActivity : Activity() {
             }
             page.place(group)
         }
+        page.section("Gesture angle")
+        val angleRow = SettingRow(this, "Diagonal threshold", Icon.DIAGONAL_UP) { diagonalSettings() }
+        diagonalRow = angleRow
+        page.place(column(Panel).apply { place(angleRow) })
         val distance = SystemEdgeConfig.LONG_DISTANCE_DP.toInt()
-        page.place(textView("A long swipe travels at least $distance dp inward. You’ll feel a tick if system haptics are on.", 14, Muted), top = 14, start = 4, end = 4)
+        page.place(textView("A larger angle requires a steeper diagonal swipe. The setting applies to both edges and both swipe lengths. A long swipe travels at least $distance dp inward. You’ll feel a tick if system haptics are on.", 14, Muted), top = 14, start = 4, end = 4)
+    }
+
+    private fun diagonalSettings() {
+        val state = SystemEdgeSettings.state(this)
+        if (!state.canEdit) return
+        showSheet("Diagonal threshold", "Both edges · short and long swipes") { sheet ->
+            val initial = SystemEdgeSettings.state(context).saved.config.diagonalAngleDegrees
+            var draft = initial
+            val label = textView("$draft°", 20, Mint, 600)
+            place(label, top = 16, start = 16, end = 16)
+            val slider = SeekBar(context).apply {
+                contentDescription = "Diagonal threshold angle"
+                min = SystemEdgeConfig.MIN_DIAGONAL_ANGLE
+                max = SystemEdgeConfig.MAX_DIAGONAL_ANGLE
+                progress = initial
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                        if (fromUser) {
+                            draft = value
+                            label.text = "$value°"
+                        }
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar) {}
+                    override fun onStopTrackingTouch(bar: SeekBar) {}
+                })
+            }
+            place(slider, height = dp(48))
+            place(textView("Lower: easier diagonals. Higher: straighter swipes stay straight. The arrow remains at 45°.", 14, Muted), start = 16, end = 16)
+            val save = SettingRow(context, "Save angle", endIcon = Icon.CHECK) {
+                if (!SystemEdgeSettings.state(context).canEdit) {
+                    message("Could not save the angle. Check Xposed connection and try again.")
+                } else if (draft == SystemEdgeSettings.state(context).saved.config.diagonalAngleDegrees ||
+                    SystemEdgeSettings.setDiagonalAngle(context, draft)
+                ) sheet.dismiss() else message("Could not save the angle. Check Xposed connection and try again.")
+            }
+            place(save, top = 16)
+            refreshDialog = {
+                val ready = SystemEdgeSettings.state(context).canEdit
+                slider.isEnabled = ready
+                save.isEnabled = ready
+                save.alpha = if (ready) 1f else 0.55f
+            }
+            refreshDialog?.invoke()
+        }
     }
 
     private fun chooseEdgeAction(direction: EdgeDirection, level: EdgeLevel) {
@@ -412,6 +461,9 @@ class MainActivity : Activity() {
             reset.visibility = if (saved.needsReset) View.VISIBLE else View.GONE
             reset.isEnabled = state.canReset
             reset.alpha = if (state.canReset) 1f else 0.55f
+            diagonalRow.showValue("${saved.config.diagonalAngleDegrees}°")
+            diagonalRow.isEnabled = state.canEdit
+            diagonalRow.alpha = if (state.canEdit || state.busy) 1f else 0.6f
             for ((key, row) in systemRows) {
                 val (direction, level) = key
                 row.symbol?.scaleX = if (left) -1f else 1f

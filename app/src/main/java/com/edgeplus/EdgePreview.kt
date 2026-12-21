@@ -115,9 +115,9 @@ internal class EdgePreview(context: Context, private val floating: Boolean, priv
                     else Gesture.swipe(inward, dy)?.let { result(it.title, Prefs.getAction(context, it)) }
                         ?: result("Swipe inward, up or down", null)
                 } else {
-                    val swipe = SystemEdgeConfig.classifySwipe(inward, dy)
+                    val config = SystemEdgeSettings.state(context).saved.config
+                    val swipe = SystemEdgeConfig.classifySwipe(inward, dy, config.diagonalAngleDegrees)
                     if (swipe != null) {
-                        val config = SystemEdgeSettings.state(context).saved.config
                         result("${swipe.level.title} · ${swipe.direction.title}", config.action(left, swipe.direction, swipe.level))
                     } else result("Swipe toward the center", null)
                 }

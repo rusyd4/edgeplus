@@ -41,6 +41,7 @@ class SystemEdgeConfigTest {
         assertEquals(Action.RECENTS, config.action(true, EdgeDirection.INWARD, EdgeLevel.LONG))
         assertEquals(Action.HOME, config.action(false, EdgeDirection.INWARD, EdgeLevel.SHORT))
         assertNull(config.mapping(false, EdgeDirection.INWARD, EdgeLevel.LONG))
+        assertEquals(SystemEdgeConfig.DEFAULT_DIAGONAL_ANGLE, config.diagonalAngleDegrees)
         assertEquals(config, SystemEdgeConfig.decode(config.encode()))
     }
 
@@ -69,7 +70,8 @@ class SystemEdgeConfigTest {
         assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(95.9f, 12f))
         assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(96f, 12f))
         assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, -36f))
-        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(96f, 60f))
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, 18f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, 36f))
         assertNull(SystemEdgeConfig.classifySwipe(15f, 10f))
         assertNull(SystemEdgeConfig.classifySwipe(-80f, 10f))
         assertNull(SystemEdgeConfig.classifySwipe(32f, 90f))
@@ -79,10 +81,59 @@ class SystemEdgeConfigTest {
     @Test
     fun acceptsShorterAndSteeperDiagonalsWithoutLoweringStraightThreshold() {
         assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(22f, -35f))
-        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(32f, 8f))
         assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(96f, -150f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(32f, 18f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, 36f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(96f, 60f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(32f, -18f))
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(32f, 17f))
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(32f, -17f))
         assertNull(SystemEdgeConfig.classifySwipe(24f, 5f))
         assertNull(SystemEdgeConfig.classifySwipe(22f, 45f))
+    }
+
+    @Test
+    fun olderVersionTwoMappingsKeepEnabledAndDefaultAngle() {
+        val original = SystemEdgeConfig(enabled = true)
+            .withAction(true, EdgeDirection.DIAGONAL_DOWN, EdgeLevel.LONG, Action.SCREENSHOT)
+        val versionThree = original.encode().split(':')
+        val versionTwo = (listOf("2", versionThree[1]) + versionThree.drop(3)).joinToString(":")
+        assertEquals(original, SystemEdgeConfig.decode(versionTwo))
+    }
+
+    @Test
+    fun anglePersistsAndOnlyChangesDiagonalBoundary() {
+        val config = SystemEdgeConfig(enabled = true, diagonalAngleDegrees = 40)
+            .withAction(true, EdgeDirection.INWARD, EdgeLevel.SHORT, Action.HOME)
+        assertEquals(config, SystemEdgeConfig.decode(config.encode()))
+        for (angle in listOf(SystemEdgeConfig.MIN_DIAGONAL_ANGLE, SystemEdgeConfig.MAX_DIAGONAL_ANGLE)) {
+            assertEquals(angle, SystemEdgeConfig.decode(config.copy(diagonalAngleDegrees = angle).encode()).diagonalAngleDegrees)
+        }
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, 40f, 15))
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, 40f, 40))
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), SystemEdgeConfig.classifySwipe(64f, -40f, 40))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(100f, -100f, 40))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.LONG), SystemEdgeConfig.classifySwipe(100f, 55f, 29))
+        for (badAngle in listOf("0", "56", "-1", "oops", "")) {
+            val parts = config.encode().split(':').toMutableList()
+            parts[2] = badAngle
+            assertFalse(SystemEdgeConfig.decode(parts.joinToString(":")).enabled)
+        }
+    }
+
+    @Test
+    fun visualTiltUsesTheChosenThreshold() {
+        val sensitive = SystemEdgeFeedback()
+        val strict = SystemEdgeFeedback()
+        assertTrue(sensitive.updateTilt(100f, 40f, 15))
+        assertFalse(strict.updateTilt(100f, 40f, 40))
+        assertEquals(EdgeDirection.DIAGONAL_DOWN, sensitive.tilt)
+        assertEquals(EdgeDirection.INWARD, strict.tilt)
+        assertTrue(strict.updateTilt(100f, -100f, 40))
+        assertEquals(EdgeDirection.DIAGONAL_UP, strict.tilt)
+        assertFalse(strict.updateTilt(100f, -75f, 40))
+        assertTrue(strict.updateTilt(100f, -60f, 40))
+        assertEquals(EdgeDirection.INWARD, strict.tilt)
     }
 
     @Test
@@ -122,10 +173,12 @@ class SystemEdgeConfigTest {
         val feedback = SystemEdgeFeedback()
         assertFalse(feedback.updateTilt(10f, 12f))
         assertEquals(EdgeDirection.INWARD, feedback.tilt)
-        assertTrue(feedback.updateTilt(30f, 20f))
+        assertFalse(feedback.updateTilt(30f, 16f))
+        assertEquals(EdgeDirection.INWARD, feedback.tilt)
+        assertTrue(feedback.updateTilt(30f, 17f))
         assertEquals(EdgeDirection.DIAGONAL_DOWN, feedback.tilt)
-        assertFalse(feedback.updateTilt(28f, 9f))
-        assertFalse(feedback.updateTilt(40f, 12f))
+        assertFalse(feedback.updateTilt(28f, 13f))
+        assertFalse(feedback.updateTilt(40f, 20f))
         assertEquals(EdgeDirection.DIAGONAL_DOWN, feedback.tilt)
         assertTrue(feedback.updateTilt(60f, 3f))
         assertEquals(EdgeDirection.INWARD, feedback.tilt)

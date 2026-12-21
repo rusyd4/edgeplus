@@ -264,7 +264,7 @@ class EdgePlusModule : XposedModule() {
                 val panel = feedback.panel(controller) ?: return
                 if (moveIndicator && panel.isShown && feedback.isTracking(controller)) {
                     val inward = if (start.left) event.x - start.x else start.x - event.x
-                    if (start.feedback.updateTilt(inward / start.density, (event.y - start.y) / start.density)) {
+                    if (start.feedback.updateTilt(inward / start.density, (event.y - start.y) / start.density, start.settings.diagonalAngleDegrees)) {
                         feedback.applyTilt(panel, start.feedback.tilt, start.left)
                     }
                 }
@@ -291,7 +291,7 @@ class EdgePlusModule : XposedModule() {
 
         private fun Down.swipe(event: MotionEvent): EdgeSwipe? {
             val inward = if (left) event.x - x else x - event.x
-            return SystemEdgeConfig.classifySwipe(inward / density, (event.y - y) / density)
+            return SystemEdgeConfig.classifySwipe(inward / density, (event.y - y) / density, settings.diagonalAngleDegrees)
         }
 
         private fun prepareAction(chain: XposedInterface.Chain, event: MotionEvent, start: Down): (() -> Unit)? {

@@ -117,6 +117,15 @@ internal object SystemEdgeSettings {
         publish(context.applicationContext, state.saved, state.saved.config.copy(enabled = false), true)
     }
 
+    fun setDiagonalAngle(context: Context, degrees: Int): Boolean {
+        val state = state(context)
+        if (!state.canEdit || degrees !in SystemEdgeConfig.MIN_DIAGONAL_ANGLE..SystemEdgeConfig.MAX_DIAGONAL_ANGLE ||
+            state.saved.config.diagonalAngleDegrees == degrees
+        ) return false
+        publish(context.applicationContext, state.saved, state.saved.config.copy(diagonalAngleDegrees = degrees), false)
+        return true
+    }
+
     fun setAction(context: Context, left: Boolean, direction: EdgeDirection, level: EdgeLevel, action: Action?) {
         if (action !in SystemEdgeConfig.availableActions && !(action == null && level == EdgeLevel.LONG)) return
         val state = state(context)
