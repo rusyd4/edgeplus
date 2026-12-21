@@ -311,6 +311,15 @@ class EdgePlusModule : XposedModule() {
                 Action.NONE -> ({})
                 Action.HOME -> if (flags and HOME_DISABLED == 0L) prepareNavAction(start, KeyEvent.KEYCODE_HOME) else null
                 Action.RECENTS -> if (flags and RECENTS_DISABLED == 0L) prepareNavAction(start, KeyEvent.KEYCODE_APP_SWITCH) else null
+                Action.SCREEN_OFF -> {
+                    val direct = prepareNavAction(start, KeyEvent.KEYCODE_SLEEP)
+                    val context = target.context.get(start.handler) as Context
+                    ({
+                        if (direct == null || runCatching { direct() }.isFailure) {
+                            SystemEdgeActionReceiver.dispatch(context, action)
+                        }
+                    })
+                }
                 Action.SCREEN_RECORD -> {
                     val context = target.context.get(start.handler) as Context
                     val direct = recorder

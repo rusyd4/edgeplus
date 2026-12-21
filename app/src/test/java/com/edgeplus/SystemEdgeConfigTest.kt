@@ -20,6 +20,17 @@ class SystemEdgeConfigTest {
     }
 
     @Test
+    fun longStraightSwipeResolvesLockScreenOnEitherEdge() {
+        val config = SystemEdgeConfig(enabled = true)
+            .withAction(true, EdgeDirection.INWARD, EdgeLevel.LONG, Action.SCREEN_OFF)
+            .withAction(false, EdgeDirection.INWARD, EdgeLevel.LONG, Action.SCREEN_OFF)
+        val swipe = SystemEdgeConfig.classifySwipe(96f, 0f)!!
+        assertEquals(Action.SCREEN_OFF, config.action(true, swipe.direction, swipe.level))
+        assertEquals(Action.SCREEN_OFF, config.action(false, swipe.direction, swipe.level))
+        assertEquals(Action.BACK, config.action(true, EdgeDirection.INWARD, EdgeLevel.SHORT))
+    }
+
+    @Test
     fun separateEdgeMappingsRoundTrip() {
         val config = SystemEdgeConfig(enabled = true)
             .withAction(true, EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT, Action.QUICK_PANEL)
