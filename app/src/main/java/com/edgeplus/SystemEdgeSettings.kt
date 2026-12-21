@@ -182,7 +182,7 @@ internal object SystemEdgeSettings {
         val enable = modeChange && next.enabled
         if (target == null || target !== service) return "Xposed disconnected. No changes were saved."
         if (next.enabled && checkScope(target) != Connection.READY) {
-            return "SystemUI scope could not be confirmed. No changes were saved."
+            return "Could not verify System UI access. No changes were saved."
         }
         val remote = runCatching { target.getRemotePreferences(SystemEdgeConfig.PREF_GROUP) }.getOrNull()
             ?: return "Could not open Xposed settings. No changes were saved."
@@ -199,7 +199,7 @@ internal object SystemEdgeSettings {
             val saved = writeLocal(local, previous.config, needsReset = !reverted)
             if (!reverted || !saved) {
                 writeLocal(local, previous.config, needsReset = true)
-                return "Enable could not be confirmed. Reset system edge controls before starting the floating button."
+                return "Xposed did not confirm activation. Reset system edges before starting the floating button."
             }
         } else if (published) {
             writeLocal(local, previous.config, previous.needsReset)

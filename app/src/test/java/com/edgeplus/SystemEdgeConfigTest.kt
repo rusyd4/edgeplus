@@ -8,6 +8,18 @@ import org.junit.Test
 
 class SystemEdgeConfigTest {
     @Test
+    fun floatingButtonAndPreviewUseTheSameSwipeBoundaries() {
+        assertNull(Gesture.swipe(27f, 0f))
+        assertNull(Gesture.swipe(-40f, 0f))
+        assertEquals(Gesture.SWIPE_INWARD, Gesture.swipe(28f, 0f))
+        assertEquals(Gesture.SWIPE_INWARD, Gesture.swipe(40f, 16f))
+        assertEquals(Gesture.SWIPE_DIAGONAL_UP, Gesture.swipe(32f, -16f))
+        assertEquals(Gesture.SWIPE_DIAGONAL_DOWN, Gesture.swipe(18f, 36f))
+        assertEquals(Gesture.SWIPE_UP, Gesture.swipe(18f, -37f))
+        assertEquals(Gesture.SWIPE_DOWN, Gesture.swipe(0f, 28f))
+    }
+
+    @Test
     fun separateEdgeMappingsRoundTrip() {
         val config = SystemEdgeConfig(enabled = true)
             .withAction(true, EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT, Action.QUICK_PANEL)

@@ -18,7 +18,7 @@
         android:label="EdgePlus"
         android:description="@string/module_desc"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/EdgeTheme">
 
         <activity
             android:name=".MainActivity"

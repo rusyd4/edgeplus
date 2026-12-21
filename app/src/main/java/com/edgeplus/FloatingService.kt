@@ -7,9 +7,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -25,7 +23,7 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import kotlin.math.abs
+import java.lang.ref.WeakReference
 import kotlin.math.sqrt
 
 class FloatingService : Service() {
@@ -84,6 +82,10 @@ class FloatingService : Service() {
             createFloatingButton()
             isRunning = buttonView != null
         }
+        if (!isRunning) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -124,6 +126,7 @@ class FloatingService : Service() {
         buttonView?.let {
             try { windowManager?.removeView(it) } catch (_: Throwable) {}
         }
+        overlay = null
         buttonView = null
         windowParams = null
     }
@@ -200,29 +203,10 @@ class FloatingService : Service() {
 
         val outerContainer = FrameLayout(this)
         val innerCircle = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(200, 15, 23, 42)) // Slate 900
-                setStroke((2.5f * density).toInt(), Color.parseColor("#38BDF8"))
-            }
+            background = GlassButton()
             alpha = idleAlphaPercent / 100f
         }
-
-        val centerDot = View(this).apply {
-            val dotSize = (10 * density).toInt()
-            layoutParams = FrameLayout.LayoutParams(dotSize, dotSize).apply {
-                gravity = Gravity.CENTER
-            }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#38BDF8"))
-            }
-            alpha = 0.85f
-        }
-
-        outerContainer.addView(innerCircle)
-        outerContainer.addView(centerDot)
+        outerContainer.addView(innerCircle, sizePx, sizePx)
 
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
 
@@ -312,27 +296,11 @@ class FloatingService : Service() {
                             Prefs.setLastPositionYPercent(this@FloatingService, finalYPercent)
                             vibrateTick(heavy = false)
                         } else {
-                            val density = resources.displayMetrics.density
-                            val swipeThreshold = 28 * density
-                            val currentIsRight = Prefs.isAttachedRight(this@FloatingService)
-                            val inwardDist = if (currentIsRight) -dx else dx
-                            val absDy = abs(dy)
-
-                            if (dist >= swipeThreshold) {
-                                if (absDy >= swipeThreshold && absDy > (inwardDist * 2.0f)) {
-                                    if (dy < 0) dispatchGesture(Gesture.SWIPE_UP) else dispatchGesture(Gesture.SWIPE_DOWN)
-                                } else if (inwardDist >= (18 * density)) {
-                                    val slope = absDy / inwardDist.coerceAtLeast(1f)
-                                    if (absDy >= (16 * density) && slope > 0.40f) {
-                                        if (dy < 0) dispatchGesture(Gesture.SWIPE_DIAGONAL_UP) else dispatchGesture(Gesture.SWIPE_DIAGONAL_DOWN)
-                                    } else {
-                                        dispatchGesture(Gesture.SWIPE_INWARD)
-                                    }
-                                } else if (absDy >= swipeThreshold) {
-                                    if (dy < 0) dispatchGesture(Gesture.SWIPE_UP) else dispatchGesture(Gesture.SWIPE_DOWN)
-                                }
-                            } else {
+                            if (dist < 28 * density) {
                                 registerTap()
+                            } else {
+                                val inward = if (Prefs.isAttachedRight(this@FloatingService)) -dx else dx
+                                Gesture.swipe(inward / density, dy / density)?.let(::dispatchGesture)
                             }
                         }
                         return true
@@ -345,6 +313,8 @@ class FloatingService : Service() {
         try {
             windowManager?.addView(outerContainer, params)
             buttonView = outerContainer
+            overlay = WeakReference(outerContainer)
+            updateVisibility()
         } catch (_: Throwable) {}
     }
 
@@ -437,7 +407,23 @@ class FloatingService : Service() {
 
     companion object {
         const val ACTION_RELOAD = "com.edgeplus.ACTION_RELOAD"
+        internal var onRunningChanged: ((Boolean) -> Unit)? = null
+        private var overlay: WeakReference<View>? = null
+        private var editorCount = 0
+
+        internal fun editorVisible(visible: Boolean) {
+            editorCount += if (visible) 1 else -1
+            updateVisibility()
+        }
+
+        private fun updateVisibility() {
+            overlay?.get()?.visibility = if (editorCount > 0) View.INVISIBLE else View.VISIBLE
+        }
+
         var isRunning: Boolean = false
-            private set
+            private set(value) {
+                field = value
+                onRunningChanged?.invoke(value)
+            }
     }
 }

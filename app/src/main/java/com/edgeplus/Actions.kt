@@ -1,38 +1,53 @@
 package com.edgeplus
 
 import android.content.Context
+import kotlin.math.abs
+import kotlin.math.hypot
 
 enum class Gesture(val id: String, val title: String) {
-    SINGLE_TAP("single_tap", "Single Tap"),
-    DOUBLE_TAP("double_tap", "Double Tap"),
-    TRIPLE_TAP("triple_tap", "Triple Tap"),
-    SWIPE_INWARD("swipe_inward", "Swipe Inward (Lurus Masuk)"),
-    SWIPE_DIAGONAL_UP("swipe_diag_up", "Swipe Diagonal Up (Serong Atas)"),
-    SWIPE_DIAGONAL_DOWN("swipe_diag_down", "Swipe Diagonal Down (Serong Bawah)"),
-    SWIPE_UP("swipe_up", "Swipe Up (Tegak Atas)"),
-    SWIPE_DOWN("swipe_down", "Swipe Down (Tegak Bawah)");
+    SINGLE_TAP("single_tap", "Single tap"),
+    DOUBLE_TAP("double_tap", "Double tap"),
+    TRIPLE_TAP("triple_tap", "Triple tap"),
+    SWIPE_INWARD("swipe_inward", "Inward"),
+    SWIPE_DIAGONAL_UP("swipe_diag_up", "Diagonal up"),
+    SWIPE_DIAGONAL_DOWN("swipe_diag_down", "Diagonal down"),
+    SWIPE_UP("swipe_up", "Up"),
+    SWIPE_DOWN("swipe_down", "Down");
 
     companion object {
         fun fromId(id: String?): Gesture = entries.firstOrNull { it.id == id } ?: SINGLE_TAP
+
+        fun swipe(inwardDp: Float, verticalDp: Float): Gesture? {
+            val vertical = abs(verticalDp)
+            if (hypot(inwardDp, verticalDp) < 28f) return null
+            if (vertical >= 28f && (vertical > inwardDp * 2f || inwardDp < 18f)) {
+                return if (verticalDp < 0) SWIPE_UP else SWIPE_DOWN
+            }
+            if (inwardDp < 18f) return null
+            if (vertical >= 16f && vertical / inwardDp > 0.4f) {
+                return if (verticalDp < 0) SWIPE_DIAGONAL_UP else SWIPE_DIAGONAL_DOWN
+            }
+            return SWIPE_INWARD
+        }
     }
 }
 
 enum class Action(val id: String, val title: String) {
     NONE("none", "None"),
-    SWITCH_SIDE("switch_side", "Move to Opposite Edge (Pindah Seberang)"),
-    ROTATE_SCREEN("rotate_screen", "Rotate Phone (Portrait ⇄ Landscape)"),
-    TOGGLE_AUTO_ROTATE("toggle_auto_rotate", "Toggle Auto-Rotate"),
-    NOTIFICATIONS("notifications", "Open Notification Panel"),
-    QUICK_PANEL("quick_panel", "Open Quick Settings"),
-    VOLUME_UP("volume_up", "Volume Up"),
-    VOLUME_DOWN("volume_down", "Volume Down"),
-    VOLUME_PANEL("volume_panel", "Open Volume Panel"),
-    SCREEN_OFF("screen_off", "Turn Off Screen (Fingerprint OK)"),
-    SCREENSHOT("screenshot", "Take Screenshot"),
-    SCREEN_RECORD("screen_record", "Start Screen Recording"),
+    SWITCH_SIDE("switch_side", "Switch sides"),
+    ROTATE_SCREEN("rotate_screen", "Rotate screen"),
+    TOGGLE_AUTO_ROTATE("toggle_auto_rotate", "Toggle auto-rotate"),
+    NOTIFICATIONS("notifications", "Notifications"),
+    QUICK_PANEL("quick_panel", "Quick settings"),
+    VOLUME_UP("volume_up", "Volume up"),
+    VOLUME_DOWN("volume_down", "Volume down"),
+    VOLUME_PANEL("volume_panel", "Volume panel"),
+    SCREEN_OFF("screen_off", "Lock screen"),
+    SCREENSHOT("screenshot", "Screenshot"),
+    SCREEN_RECORD("screen_record", "Screen recording"),
     BACK("back", "Back"),
     HOME("home", "Home"),
-    RECENTS("recents", "Recent Apps");
+    RECENTS("recents", "Recent apps");
 
     companion object {
         fun fromId(id: String?): Action = entries.firstOrNull { it.id == id } ?: NONE
