@@ -4,6 +4,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.Point
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -318,7 +319,10 @@ class EdgePlusModule : XposedModule() {
                 }
                 else -> {
                     val context = target.context.get(start.handler) as Context
-                    ({ SystemEdgeActionReceiver.dispatch(context, action) })
+                    val release = if (action == Action.VOLUME_UP || action == Action.VOLUME_DOWN) {
+                        Point(event.rawX.toInt(), event.rawY.toInt())
+                    } else null
+                    ({ SystemEdgeActionReceiver.dispatch(context, action, release) })
                 }
             }
         }

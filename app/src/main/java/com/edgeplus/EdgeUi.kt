@@ -85,10 +85,10 @@ internal fun LinearLayout.divider(inset: Int = 18) {
     place(View(context).apply { setBackgroundColor(Hairline) }, height = 1, start = inset, end = 18)
 }
 
-internal fun Context.iconButton(icon: Icon, label: String, pressed: () -> Unit) = FrameLayout(this).apply {
+internal fun Context.iconButton(icon: Icon, label: String, accent: Boolean = false, pressed: () -> Unit) = FrameLayout(this).apply {
     contentDescription = label
-    background = shape(26, 0x0FFFFFFF, Hairline)
-    addView(Glyph(context, icon, White), FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
+    background = if (accent) shape(26, Mint) else shape(26, 0x0FFFFFFF, Hairline)
+    addView(Glyph(context, icon, if (accent) Ink else White), FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
     touch(26, pressed)
 }
 

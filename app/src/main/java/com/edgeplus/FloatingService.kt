@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -295,12 +296,13 @@ class FloatingService : Service() {
                             val finalYPercent = params.y.toFloat() / (curScreenHeight - sizePx).coerceAtLeast(1)
                             Prefs.setLastPositionYPercent(this@FloatingService, finalYPercent)
                             vibrateTick(heavy = false)
-                        } else {
+                        } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                            val release = Point(event.rawX.toInt(), event.rawY.toInt())
                             if (dist < 28 * density) {
-                                registerTap()
+                                registerTap(release)
                             } else {
                                 val inward = if (Prefs.isAttachedRight(this@FloatingService)) -dx else dx
-                                Gesture.swipe(inward / density, dy / density)?.let(::dispatchGesture)
+                                Gesture.swipe(inward / density, dy / density)?.let { dispatchGesture(it, release) }
                             }
                         }
                         return true
@@ -346,13 +348,13 @@ class FloatingService : Service() {
         vibrateTick(heavy = false)
     }
 
-    private fun registerTap() {
+    private fun registerTap(release: Point) {
         tapCount++
         tapRunnable?.let { mainHandler.removeCallbacks(it) }
 
         if (tapCount >= 3) {
             tapCount = 0
-            dispatchGesture(Gesture.TRIPLE_TAP)
+            dispatchGesture(Gesture.TRIPLE_TAP, release)
             return
         }
 
@@ -360,15 +362,15 @@ class FloatingService : Service() {
             val count = tapCount
             tapCount = 0
             if (count == 1) {
-                dispatchGesture(Gesture.SINGLE_TAP)
+                dispatchGesture(Gesture.SINGLE_TAP, release)
             } else if (count == 2) {
-                dispatchGesture(Gesture.DOUBLE_TAP)
+                dispatchGesture(Gesture.DOUBLE_TAP, release)
             }
         }
         mainHandler.postDelayed(tapRunnable!!, 280)
     }
 
-    private fun dispatchGesture(gesture: Gesture) {
+    private fun dispatchGesture(gesture: Gesture, release: Point) {
         if (SystemEdgeSettings.isEnabled(this)) return
         val action = Prefs.getAction(this, gesture)
         if (action == Action.NONE) return
@@ -380,7 +382,7 @@ class FloatingService : Service() {
         if (action == Action.SWITCH_SIDE) {
             moveToOppositeSide()
         } else {
-            ActionExecutor.execute(this, action)
+            ActionExecutor.execute(this, action, release)
         }
     }
 

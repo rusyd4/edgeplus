@@ -11,7 +11,7 @@ import kotlin.math.sin
 
 internal enum class Icon {
     MARK, SETTINGS, BUTTON, EDGES, TUNE, NEXT, CLOSE, CHECK, OPEN,
-    TAP, DOUBLE, TRIPLE, INWARD, DIAGONAL_UP, DIAGONAL_DOWN, UP, DOWN
+    TAP, DOUBLE, TRIPLE, INWARD, DIAGONAL_UP, DIAGONAL_DOWN, UP, DOWN, PLUS, MINUS
 }
 
 internal class Glyph(context: Context, private val icon: Icon, color: Int) : View(context) {
@@ -73,6 +73,8 @@ internal class Glyph(context: Context, private val icon: Icon, color: Int) : Vie
                 line(3, 7, 12, 7); line(18, 7, 21, 7); drawCircle(15f, 7f, 3f, ink)
                 line(3, 17, 6, 17); line(12, 17, 21, 17); drawCircle(9f, 17f, 3f, ink)
             }
+            Icon.PLUS -> { line(4, 12, 20, 12); line(12, 4, 12, 20) }
+            Icon.MINUS -> line(4, 12, 20, 12)
             Icon.NEXT -> { line(9, 6, 15, 12); line(15, 12, 9, 18) }
             Icon.CLOSE -> { line(6, 6, 18, 18); line(18, 6, 6, 18) }
             Icon.CHECK -> { line(4, 12, 10, 18); line(10, 18, 20, 6) }

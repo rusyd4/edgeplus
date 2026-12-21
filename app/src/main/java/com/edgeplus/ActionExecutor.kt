@@ -1,13 +1,14 @@
 package com.edgeplus
 
 import android.content.Context
+import android.graphics.Point
 import android.media.AudioManager
 import android.provider.Settings
 import android.view.Surface
 
 object ActionExecutor {
 
-    fun execute(context: Context, action: Action) {
+    fun execute(context: Context, action: Action, release: Point? = null) {
         val rootMode = Prefs.isRootMode(context)
         when (action) {
             Action.NONE -> {}
@@ -17,13 +18,7 @@ object ActionExecutor {
             Action.TOGGLE_AUTO_ROTATE -> {
                 toggleAutoRotate(context, rootMode)
             }
-            Action.NOTIFICATIONS -> {
-                if (rootMode) {
-                    RootShell.exec("cmd statusbar expand-notifications")
-                } else {
-                    EdgeAccessibilityService.openNotifications()
-                }
-            }
+            Action.NOTIFICATIONS -> openNotifications(context, rootMode)
             Action.QUICK_PANEL -> {
                 if (rootMode) {
                     RootShell.exec("cmd statusbar expand-settings")
@@ -31,13 +26,9 @@ object ActionExecutor {
                     EdgeAccessibilityService.openQuickPanel()
                 }
             }
-            Action.VOLUME_UP -> {
-                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.adjustVolume(AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-            }
-            Action.VOLUME_DOWN -> {
-                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.adjustVolume(AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            Action.VOLUME_UP, Action.VOLUME_DOWN -> {
+                val direction = if (action == Action.VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                VolumeButtons.trigger(context, release, direction)
             }
             Action.VOLUME_PANEL -> {
                 val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -86,6 +77,18 @@ object ActionExecutor {
                 }
             }
             Action.SWITCH_SIDE -> {} // Handled directly in FloatingService with smooth animation
+        }
+    }
+
+    private fun openNotifications(context: Context, rootMode: Boolean) {
+        try {
+            val statusBar = context.getSystemService("statusbar") ?: error("Status bar unavailable")
+            statusBar.javaClass.getMethod("expandNotificationsPanel").invoke(statusBar)
+        } catch (error: Exception) {
+            android.util.Log.w("ActionExecutor", "Could not open notification shade", error)
+            if (!EdgeAccessibilityService.openNotifications() && rootMode) {
+                RootShell.exec("cmd statusbar expand-notifications")
+            }
         }
     }
 

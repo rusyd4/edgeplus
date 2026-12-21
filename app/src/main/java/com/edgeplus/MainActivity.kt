@@ -266,6 +266,9 @@ class MainActivity : Activity() {
                 val option = SettingRow(context, action?.title ?: "Same as short swipe", endIcon = if (selected) Icon.CHECK else null) {
                     save(action)
                     dialog.dismiss()
+                    if ((action == Action.VOLUME_UP || action == Action.VOLUME_DOWN) && !Settings.canDrawOverlays(context)) {
+                        message("Allow Display over other apps in Settings for volume buttons near your finger.")
+                    }
                 }
                 option.minimumHeight = dp(52)
                 if (selected) {
@@ -384,7 +387,7 @@ class MainActivity : Activity() {
             }
             refreshDialog = {
                 val rooted = Prefs.isRootMode(context)
-                overlay.describe(if (Settings.canDrawOverlays(context)) "Allowed" else "Required for the floating button")
+                overlay.describe(if (Settings.canDrawOverlays(context)) "Allowed" else "Required for the floating button and pop-up volume buttons")
                 accessibility.describe(when {
                     rooted -> "Using root mode"
                     EdgeAccessibilityService.isRunning() -> "Running"
