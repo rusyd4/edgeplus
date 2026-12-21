@@ -17,8 +17,8 @@ data class EdgeSwipe(val direction: EdgeDirection, val level: EdgeLevel)
 internal class SystemEdgeFeedback {
     private var longReached = false
 
-    var tilt: EdgeDirection = EdgeDirection.INWARD
-        private set
+    private var trackedTilt: EdgeDirection? = null
+    val tilt: EdgeDirection get() = trackedTilt ?: EdgeDirection.INWARD
 
     fun updateTilt(inwardDp: Float, verticalDp: Float, angleDegrees: Int = SystemEdgeConfig.DEFAULT_DIAGONAL_ANGLE): Boolean {
         if (!inwardDp.isFinite() || !verticalDp.isFinite()) return false
@@ -35,10 +35,13 @@ internal class SystemEdgeFeedback {
                 EdgeDirection.INWARD
             else -> diagonal
         }
-        if (next == tilt) return false
-        tilt = next
-        return true
+        val changed = next != tilt
+        if (changed || inwardDp >= TILT_ENTER_INWARD_DP) trackedTilt = next
+        return changed
     }
+
+    fun resolveSwipe(inwardDp: Float, verticalDp: Float, angleDegrees: Int = SystemEdgeConfig.DEFAULT_DIAGONAL_ANGLE): EdgeSwipe? =
+        SystemEdgeConfig.classifySwipe(inwardDp, verticalDp, angleDegrees, trackedTilt)
 
     fun enterLong(level: EdgeLevel, action: Action): Boolean {
         if (longReached || level != EdgeLevel.LONG || action == Action.NONE) return false
@@ -163,17 +166,18 @@ data class SystemEdgeConfig(
         fun classifySwipe(
             inwardDp: Float,
             verticalDp: Float,
-            angleDegrees: Int = DEFAULT_DIAGONAL_ANGLE
+            angleDegrees: Int = DEFAULT_DIAGONAL_ANGLE,
+            indicatedDirection: EdgeDirection? = null
         ): EdgeSwipe? {
             if (!inwardDp.isFinite() || !verticalDp.isFinite() || inwardDp < DIAGONAL_MIN_INWARD_DP) return null
             val slope = abs(verticalDp) / inwardDp
             if (slope > DIAGONAL_MAX_SLOPE) return null
-            val direction = if (slope >= diagonalSlope(angleDegrees) && abs(verticalDp) >= DIAGONAL_MIN_VERTICAL_DP) {
-                if (verticalDp < 0) EdgeDirection.DIAGONAL_UP else EdgeDirection.DIAGONAL_DOWN
-            } else {
-                if (inwardDp < STRAIGHT_MIN_DP) return null
-                EdgeDirection.INWARD
+            val direction = indicatedDirection ?: when {
+                slope < diagonalSlope(angleDegrees) || abs(verticalDp) < DIAGONAL_MIN_VERTICAL_DP -> EdgeDirection.INWARD
+                verticalDp < 0f -> EdgeDirection.DIAGONAL_UP
+                else -> EdgeDirection.DIAGONAL_DOWN
             }
+            if (direction == EdgeDirection.INWARD && inwardDp < STRAIGHT_MIN_DP) return null
             return EdgeSwipe(direction, if (inwardDp >= LONG_DISTANCE_DP) EdgeLevel.LONG else EdgeLevel.SHORT)
         }
 

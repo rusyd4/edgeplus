@@ -137,6 +137,39 @@ class SystemEdgeConfigTest {
     }
 
     @Test
+    fun releaseKeepsTheDisplayedDiagonalThroughHysteresisAndLiftOffDrift() {
+        val feedback = SystemEdgeFeedback()
+        assertTrue(feedback.updateTilt(64f, -36f))
+        assertFalse(feedback.updateTilt(64f, -32f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT), feedback.resolveSwipe(64f, -32f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_UP, EdgeLevel.SHORT), feedback.resolveSwipe(68f, -28f))
+
+        assertTrue(feedback.updateTilt(90f, 80f, 40))
+        assertFalse(feedback.updateTilt(94f, 70f, 40))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.LONG), feedback.resolveSwipe(96f, 70f, 40))
+    }
+
+    @Test
+    fun releaseFollowsAnIntentionalReturnToStraight() {
+        val feedback = SystemEdgeFeedback()
+        assertTrue(feedback.updateTilt(40f, 30f))
+        assertTrue(feedback.updateTilt(64f, 12f))
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), feedback.resolveSwipe(64f, 36f))
+    }
+
+    @Test
+    fun releaseFallsBackToGeometryWithoutAnIndicatorAndRejectsInvalidSwipes() {
+        val feedback = SystemEdgeFeedback()
+        assertEquals(EdgeSwipe(EdgeDirection.INWARD, EdgeLevel.SHORT), feedback.resolveSwipe(64f, 40f, 40))
+        assertFalse(feedback.updateTilt(8f, 4f))
+        assertEquals(EdgeSwipe(EdgeDirection.DIAGONAL_DOWN, EdgeLevel.SHORT), feedback.resolveSwipe(64f, 40f))
+        assertTrue(feedback.updateTilt(32f, 24f))
+        assertNull(feedback.resolveSwipe(21f, 10f))
+        assertNull(feedback.resolveSwipe(32f, 90f))
+        assertNull(feedback.resolveSwipe(Float.NaN, 24f))
+    }
+
+    @Test
     fun freezesVerticalOnlyForSwipesThatCouldBeDiagonal() {
         assertTrue(SystemEdgeConfig.shouldFreezeVertical(10f, 10f, 8f))
         assertTrue(SystemEdgeConfig.shouldFreezeVertical(10f, -16f, 8f))

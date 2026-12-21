@@ -28,6 +28,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -112,9 +113,13 @@ class EdgePlusModule : XposedModule() {
     ) {
         private val injector by lazy { NavKeys() }
         private var down: Down? = null
+        private var tiltedPanel: WeakReference<View>? = null
 
         fun intercept(chain: XposedInterface.Chain): Any? {
             val event = chain.getArg(0) as? MotionEvent ?: return chain.proceed()
+            if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                resetIndicator()
+            }
             val settings = config
             if (disabled.get() || settings?.enabled != true) {
                 down = null
@@ -155,7 +160,6 @@ class EdgePlusModule : XposedModule() {
                 return result
             }
             down = null
-            resetIndicator(start.handler)
             val performAction = try {
                 if (start.settings !== settings || !start.matches(event)) {
                     down = null
@@ -199,7 +203,6 @@ class EdgePlusModule : XposedModule() {
             val context = target.context.get(handler) as Context
             val density = context.resources.displayMetrics.density
             if (!density.isFinite() || density <= 0f) return null
-            resetIndicator(handler)
             return Down(handler, settings, target.left.getBoolean(handler), density,
                 event.x, event.y, event.downTime, event.deviceId, event.getPointerId(0))
         }
@@ -266,6 +269,7 @@ class EdgePlusModule : XposedModule() {
                     val inward = if (start.left) event.x - start.x else start.x - event.x
                     if (start.feedback.updateTilt(inward / start.density, (event.y - start.y) / start.density, start.settings.diagonalAngleDegrees)) {
                         feedback.applyTilt(panel, start.feedback.tilt, start.left)
+                        tiltedPanel = if (start.feedback.tilt == EdgeDirection.INWARD) null else WeakReference(panel)
                     }
                 }
                 if (!target.threshold.getBoolean(start.handler)) return
@@ -279,10 +283,11 @@ class EdgePlusModule : XposedModule() {
             }
         }
 
-        private fun resetIndicator(handler: Any) {
-            val feedback = panelFeedback ?: return
+        private fun resetIndicator() {
+            val panel = tiltedPanel?.get() ?: return
+            tiltedPanel = null
             try {
-                target.defaultDisplayHandler(handler)?.let(feedback::resetFor)
+                panel.rotation = 0f
             } catch (error: Exception) {
                 panelFeedback = null
                 runCatching { log(Log.WARN, TAG, "Native side-edge feedback unavailable", error) }
@@ -291,7 +296,7 @@ class EdgePlusModule : XposedModule() {
 
         private fun Down.swipe(event: MotionEvent): EdgeSwipe? {
             val inward = if (left) event.x - x else x - event.x
-            return SystemEdgeConfig.classifySwipe(inward / density, (event.y - y) / density, settings.diagonalAngleDegrees)
+            return feedback.resolveSwipe(inward / density, (event.y - y) / density, settings.diagonalAngleDegrees)
         }
 
         private fun prepareAction(chain: XposedInterface.Chain, event: MotionEvent, start: Down): (() -> Unit)? {
@@ -434,14 +439,6 @@ class EdgePlusModule : XposedModule() {
             panel.pivotX = if (left) arrowX else panel.width - arrowX
             panel.pivotY = panel.height / 2f
             panel.rotation = SystemEdgeFeedback.rotationFor(tilt, left)
-        }
-
-        fun reset(panel: View) {
-            panel.rotation = 0f
-        }
-
-        fun resetFor(display: Any) {
-            controller(display)?.let { controller -> panel(controller)?.let(::reset) }
         }
     }
 
