@@ -532,7 +532,6 @@ class EdgePlusModule : XposedModule() {
         const val PENDING_RESET_MS = 6000L
         const val GESTURAL = "$SYSTEM_UI.navigationbar.gestural"
         const val HANDLER = "$GESTURAL.EdgeBackGestureHandler"
-        const val VERIFIED_INCREMENTAL = "1796630731"
         const val KEYGUARD_MASK = (1L shl 3) or (1L shl 6) or (1L shl 9)
         const val RECENTS_DISABLED = 1L shl 7
         const val HOME_DISABLED = 1L shl 8
@@ -547,7 +546,6 @@ class EdgePlusModule : XposedModule() {
             }
             if (motion != null) return Target(motion, null, null, "direct", handler)
 
-            check(Build.VERSION.INCREMENTAL == VERIFIED_INCREMENTAL) { "Unknown optimized SystemUI build" }
             val callback = Class.forName("$HANDLER\$\$ExternalSyntheticLambda20", false, loader)
             check(callback.isSynthetic && callback.interfaces.any { it.name == "kotlin.jvm.functions.Function1" })
             val unit = Class.forName("kotlin.Unit", false, callback.classLoader).getField("INSTANCE").get(null)
