@@ -471,7 +471,6 @@ class EdgePlusModule : XposedModule() {
         private val allowed = handlerType.checkedField("mAllowGesture", Boolean::class.javaPrimitiveType!!)
         private val trackpad = handlerType.checkedField("mIsTrackpadThreeFingerSwipe", Boolean::class.javaPrimitiveType!!)
         private val rejected = handlerType.checkedField("mInRejectedExclusion", Boolean::class.javaPrimitiveType!!)
-        private val transientNav = handlerType.checkedField("mIsNavBarShownTransiently", Boolean::class.javaPrimitiveType!!)
         private val longSwipe = handlerType.checkedField("mIsLongSwipeEnabled", Boolean::class.javaPrimitiveType!!)
         private val displays = handlerType.checkedField("mDisplayBackGestureHandlers", Map::class.java)
         private val getDisplayId = MotionEvent::class.java.checkedMethod("getDisplayId", Int::class.javaPrimitiveType!!)
@@ -487,7 +486,7 @@ class EdgePlusModule : XposedModule() {
 
         fun isAllowed(handler: Any): Boolean = allowed.getBoolean(handler) &&
             !trackpad.getBoolean(handler) && !rejected.getBoolean(handler) &&
-            !transientNav.getBoolean(handler) && !longSwipe.getBoolean(handler) &&
+            !longSwipe.getBoolean(handler) &&
             sysUiFlags.getLong(handler) and KEYGUARD_MASK == 0L &&
             defaultDisplayHandler(handler) != null
     }
